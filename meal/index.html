@@ -266,6 +266,7 @@ const D = {
     importTitle: '백업 불러오기', importDesc: '끼니결에서 내려받은 백업 파일을 고르세요. 지금 기록은 지우지 않고 없는 것만 더해요. 여러 번 골라도 같은 기록이 두 번 들어가지 않아요.', importBtn: '백업 파일 고르기',
     importBad: '끼니결 백업 파일이 아니에요.', importUnread: '이 파일을 읽을 수 없어요.', importing: '가져오는 중…', needOnline: '인터넷에 연결된 상태에서 다시 시도해 주세요.',
     importDone: (m, f, g) => `${f ? `식사 ${m}건과 음식 ${f}개를` : `식사 ${m}건을`} 가져왔어요.${g ? ' 목표도 파일의 값으로 바꿨어요.' : ''}`, importNone: '새로 가져올 기록이 없어요. 이미 모두 들어와 있어요.',
+    archive: '보관본', archiveDesc: '모든 기록을 HTML 파일 하나로 내려받아요. 인터넷 없이 더블클릭하면 열리는 읽기 전용 사본이에요. 백업 파일과 함께 가끔 받아 두세요.', archiveBtn: '보관본 HTML 내려받기', archiving: '보관본을 만드는 중…', archived: '보관본을 내려받았어요.', archiveNone: '아직 보관할 기록이 없어요.', archiveFail: '보관본을 만들지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
     hiddenTitle: '지운 기본 음식', hiddenDesc: '목록에서 지운 기본 음식 {n}개를 되살려요.', restoreBtn: '되살리기', restored: '기본 음식 {n}개를 되살렸어요.',
     wipe: '모든 식사 기록·음식·목표 지우기'
   },
@@ -300,6 +301,7 @@ const D = {
     importTitle: '导入备份', importDesc: '选择从知味录下载的备份文件。不会删除现有记录，只添加缺少的部分；重复选择也不会重复导入。', importBtn: '选择备份文件',
     importBad: '这不是知味录的备份文件。', importUnread: '无法读取这个文件。', importing: '正在导入…', needOnline: '请在联网状态下再试。',
     importDone: (m, f, g) => `已导入 ${m} 条餐食${f ? `、${f} 种食物` : ''}。${g ? '目标也已改为文件中的数值。' : ''}`, importNone: '没有需要导入的新记录，已经全部导入过了。',
+    archive: '存档', archiveDesc: '把所有记录下载为一个 HTML 文件。无需联网，双击即可打开的只读副本。建议和备份文件一起不定期保存。', archiveBtn: '下载存档（HTML）', archiving: '正在生成存档…', archived: '已下载存档。', archiveNone: '还没有可以存档的记录。', archiveFail: '未能生成存档，请检查网络连接后再试。',
     hiddenTitle: '已删除的默认食物', hiddenDesc: '恢复从列表中删除的 {n} 种默认食物。', restoreBtn: '恢复', restored: '已恢复 {n} 种默认食物。',
     wipe: '删除所有餐食记录、食物和目标'
   }
@@ -819,6 +821,22 @@ async function importJson(file) {
   render();
 }
 
+/* ===================== 보관본 HTML ===================== */
+async function makeArchive() {
+  const tt = toast(t('archiving'), { ms: 0 });
+  try {
+    const docs = await Core.readAll('meals');
+    const meals = docs.map(d => mealFrom(d.id, d.data)).filter(Boolean).sort((a, b) => a.d.localeCompare(b.d) || a.time.localeCompare(b.time));
+    tt.dismiss();
+    if (!meals.length) return toast(t('archiveNone'));
+    const app = Core.APPS.find(a => a.key === 'meal');
+    const { downloadArchive } = await import('../shared/archive.js');
+    downloadArchive({ app: 'meal', lang: cfg.uiLang, appName: app.name[cfg.uiLang], color: app.color,
+      data: { goals: state.goals, meals: meals.map(m => ({ d: m.d, time: m.time, name: m.name, unit: m.unit, amount: m.amount, kcal: m.kcal, carb: m.carb, protein: m.protein, fat: m.fat })) } });
+    toast(t('archived'));
+  } catch (err) { console.error(err); tt.dismiss(); toast(t('archiveFail'), { kind: 'err', ms: 8000 }); }
+}
+
 /* ===================== 전체 삭제(공통 모듈이 백업 → 직접 입력 확인 → 이 함수 순서로 부름) ===================== */
 async function wipeMeal() {
   const [meals, foods] = await Promise.all([Core.readAll('meals'), Core.readAll('foods')]);
@@ -839,6 +857,8 @@ function renderSettings() {
       <div class="set-row"><button class="btn" data-s="backup">${esc(t('backupBtn'))}</button></div></div>
     <div class="set-sec"><h3>${esc(t('importTitle'))}</h3><p>${esc(t('importDesc'))}</p>
       <div class="set-row"><button class="btn" data-s="import">${esc(t('importBtn'))}</button></div></div>
+    <div class="set-sec"><h3>${esc(t('archive'))}</h3><p>${esc(t('archiveDesc'))}</p>
+      <div class="set-row"><button class="btn" data-s="archive">${esc(t('archiveBtn'))}</button></div></div>
     ${nh ? `<div class="set-sec"><h3>${esc(t('hiddenTitle'))}</h3><p>${esc(t('hiddenDesc', { n: nh }))}</p>
       <div class="set-row"><button class="btn" data-s="restore">${esc(t('restoreBtn'))}</button></div></div>` : ''}`;
   wipeUI?.render();
@@ -849,6 +869,7 @@ $('#appSettings').addEventListener('click', async e => {
   if (ui) { setCfg({ uiLang: ui.dataset.ui }); return; }
   const b = e.target.closest('[data-s]'); if (!b) return;
   if (b.dataset.s === 'import') { $('#jsonFile').click(); return; }
+  if (b.dataset.s === 'archive') { $('#settingsDlg').close(); makeArchive(); return; }
   if (b.dataset.s === 'restore') {
     const n = state.hidden.length; state.hidden = [];
     Core.saveSettings('meal', { hidden: [] }).catch(() => {});
