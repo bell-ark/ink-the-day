@@ -268,6 +268,7 @@ const D = {
     settings: '설정', close: '닫기', uiLang: '화면 언어',
     backup: '백업', lastBackup: '마지막 백업: {t}', neverBackup: '아직 이 기기에서 백업한 적이 없어요.', importNote: '이전 일기장에서 내보낸 파일도 가져올 수 있어요.',
     exportBtn: '내보내기 ({n}편)', importBtn: '가져오기', wipe: '모든 일기 지우기 ({n}편)',
+    archive: '보관본', archiveDesc: '모든 기록을 HTML 파일 하나로 내려받아요. 인터넷 없이 더블클릭하면 열리는 읽기 전용 사본이에요. 백업 파일과 함께 가끔 받아 두세요.', archiveBtn: '보관본 HTML 내려받기', archiving: '보관본을 만드는 중…', archived: '보관본을 내려받았어요.', archiveNone: '아직 보관할 기록이 없어요.', archiveFail: '사진을 다 불러오지 못해 보관본을 만들지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
     exporting: '백업 파일 만드는 중…', exportFail: '사진을 다 불러오지 못해 백업하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
     more: '더 보기 (남은 {n}편)', migrating: '사진을 새 저장 방식으로 옮기는 중… ({n}편)', migrated: '사진 옮기기를 마쳤어요.', nothingToExport: '아직 백업할 일기가 없어요.', exported: '백업 파일을 내려받았어요.',
     importBad: '백업 파일(.json)을 읽지 못했어요. 내보내기로 만든 파일인지 확인해 주세요.', importNone: '가져올 일기를 찾지 못했어요.', importing: '일기 {n}편 가져오는 중…',
@@ -302,6 +303,7 @@ const D = {
     settings: '设置', close: '关闭', uiLang: '界面语言',
     backup: '备份', lastBackup: '上次备份：{t}', neverBackup: '这台设备上还没有备份过。', importNote: '也可以导入旧版日记本导出的文件。',
     exportBtn: '导出（{n} 篇）', importBtn: '导入', wipe: '删除所有日记（{n} 篇）',
+    archive: '存档', archiveDesc: '把所有记录下载为一个 HTML 文件。无需联网，双击即可打开的只读副本。建议和备份文件一起不定期保存。', archiveBtn: '下载存档（HTML）', archiving: '正在生成存档…', archived: '已下载存档。', archiveNone: '还没有可以存档的记录。', archiveFail: '图片未能全部加载，无法生成存档。请检查网络连接后再试。',
     exporting: '正在生成备份文件…', exportFail: '图片未能全部加载，备份失败。请检查网络连接后再试。',
     more: '查看更多（还有 {n} 篇）', migrating: '正在把图片转为新的保存方式…（{n} 篇）', migrated: '图片转移完成。', nothingToExport: '还没有可备份的日记。', exported: '已下载备份文件。',
     importBad: '无法读取备份文件（.json），请确认是导出的文件。', importNone: '没有找到可导入的日记。', importing: '正在导入 {n} 篇日记…',
@@ -891,7 +893,9 @@ function renderSettings() {
     <div class="set-sec"><h3>${esc(t('uiLang'))}</h3><div class="seg" role="group" aria-label="${esc(t('uiLang'))}">
       <button data-ui="ko" lang="ko" aria-pressed="${cfg.uiLang === 'ko'}">한국어</button><button data-ui="zh" lang="zh-CN" aria-pressed="${cfg.uiLang === 'zh'}">中文</button></div></div>
     <div class="set-sec"><h3>${esc(t('backup'))}</h3><p>${esc(last ? t('lastBackup', { t: timeAgo(last) }) : t('neverBackup'))}${cfg.uiLang === 'zh' ? '' : ' '}${esc(t('importNote'))}</p>
-      <div class="set-row"><button class="btn" data-s="export">${esc(t('exportBtn', { n }))}</button><button class="btn" data-s="import">${esc(t('importBtn'))}</button></div></div>`;
+      <div class="set-row"><button class="btn" data-s="export">${esc(t('exportBtn', { n }))}</button><button class="btn" data-s="import">${esc(t('importBtn'))}</button></div></div>
+    <div class="set-sec"><h3>${esc(t('archive'))}</h3><p>${esc(t('archiveDesc'))}</p>
+      <div class="set-row"><button class="btn" data-s="archive">${esc(t('archiveBtn'))}</button></div></div>`;
   wipeUI?.render();
 }
 function openSettings() { renderSettings(); $('#settingsDlg').showModal(); }
@@ -901,7 +905,22 @@ $('#diarySettings').addEventListener('click', e => {
   const b = e.target.closest('[data-s]'); if (!b) return;
   if (b.dataset.s === 'export') exportAll();
   if (b.dataset.s === 'import') $('#importInput').click();
+  if (b.dataset.s === 'archive') { $('#settingsDlg').close(); makeArchive(); }
 });
+// 보관본 HTML: 사진을 본문 안에 다시 넣어 파일 하나로. 사진을 다 못 불러오면 만들지 않음
+async function makeArchive() {
+  const list = sortedEntries(); if (!list.length) return toast(t('archiveNone'));
+  const tt = toast(t('archiving'), { ms: 0 });
+  try {
+    const ok = await loadPhotos(list.flatMap(e => e.photos));
+    if (!ok) { tt.dismiss(); return toast(t('archiveFail'), { kind: 'err', ms: 8000 }); }
+    const entries = list.map(e => ({ id: e.id, date: e.date, title: displayTitle(e), html: inlinePhotos(e.html), mood: e.mood, weather: e.weather, tags: e.tags, createdAt: e.createdAt }));
+    const app = Core.APPS.find(a => a.key === 'diary');
+    const { downloadArchive } = await import('../shared/archive.js');
+    downloadArchive({ app: 'diary', lang: cfg.uiLang, appName: app.name[cfg.uiLang], color: app.color, data: { entries } });
+    tt.dismiss(); toast(t('archived'));
+  } catch (err) { console.error(err); tt.dismiss(); toast(t('archiveFail'), { kind: 'err', ms: 8000 }); }
+}
 $('#settingsClose').onclick = () => $('#settingsDlg').close();
 $('#importInput').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { $('#settingsDlg').close(); importFile(f); } };
 function setCfg(partial, fromRemote) {
