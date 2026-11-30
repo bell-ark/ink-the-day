@@ -274,7 +274,9 @@ const D = {
     readExistFail: '기존 내역을 확인하지 못해서 아무것도 가져오지 않았어요. 인터넷 연결을 확인하고 다시 시도해 주세요.', allDup: '모두 이미 있는 내역이라 가져오지 않았어요.', importing: '가져오는 중…',
     imported: (a, months, dup, bad) => `${a}건을 가져왔어요${months > 1 ? ` (${months}개월)` : ''}.${dup ? ` 겹치는 ${dup}건은 건너뛰었어요.` : ''}${bad ? ` ${bad}줄은 알아볼 수 없었어요.` : ''}`,
     settings: '설정', close: '닫기', uiLang: '화면 언어',
-    backup: '백업', backupDesc: '모든 달의 내역을 CSV 파일 하나로 내려받아요. 나중에 ‘CSV 가져오기’로 다시 넣을 수 있어요.', backupBtn: '전체 내역 CSV 내려받기', needOnline: '인터넷에 연결된 상태에서 다시 시도해 주세요.',
+    backup: '백업', backupDesc: '모든 달의 내역과 월 예산을 CSV 파일 하나로 내려받아요. ‘백업 파일 불러오기’로 다시 넣을 수 있어요. 이미 있는 내역은 건너뛰어요.', backupBtn: '전체 백업 CSV 내려받기', restoreBtn: '백업 파일 불러오기', bud: '예산',
+    budRestored: n => ` 월 예산 ${n}개도 되살렸어요.`, budOnly: n => `월 예산 ${n}개를 되살렸어요.`,
+    archive: '보관본', archiveDesc: '모든 기록을 HTML 파일 하나로 내려받아요. 인터넷 없이 더블클릭하면 열리는 읽기 전용 사본이에요. 백업 파일과 함께 가끔 받아 두세요.', archiveBtn: '보관본 HTML 내려받기', archiving: '보관본을 만드는 중…', archived: '보관본을 내려받았어요.', archiveNone: '아직 보관할 기록이 없어요.', archiveFail: '보관본을 만들지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.', needOnline: '인터넷에 연결된 상태에서 다시 시도해 주세요.',
     wipe: '모든 내역과 예산 지우기'
   },
   zh: {
@@ -297,7 +299,9 @@ const D = {
     readExistFail: '未能核对已有明细，没有导入任何内容。请检查网络连接后再试。', allDup: '这些明细都已经在烟火簿里了，没有重复导入。', importing: '正在导入…',
     imported: (a, months, dup, bad) => `已导入 ${a} 笔${months > 1 ? `，涉及 ${months} 个月` : ''}${dup ? `，跳过 ${dup} 笔重复` : ''}${bad ? `，${bad} 行无法识别` : ''}。`,
     settings: '设置', close: '关闭', uiLang: '界面语言',
-    backup: '备份', backupDesc: '把所有月份的明细下载为一个 CSV 文件，之后可用“导入 CSV”恢复。', backupBtn: '下载全部明细（CSV）', needOnline: '请在联网状态下再试。',
+    backup: '备份', backupDesc: '把所有月份的明细和月预算下载为一个 CSV 文件，之后可用“导入备份文件”恢复，已有的明细会自动跳过。', backupBtn: '下载全部备份（CSV）', restoreBtn: '导入备份文件', bud: '预算',
+    budRestored: n => `另外恢复了 ${n} 条月预算。`, budOnly: n => `已恢复 ${n} 条月预算。`,
+    archive: '存档', archiveDesc: '把所有记录下载为一个 HTML 文件。无需联网，双击即可打开的只读副本。建议和备份文件一起不定期保存。', archiveBtn: '下载存档（HTML）', archiving: '正在生成存档…', archived: '已下载存档。', archiveNone: '还没有可以存档的记录。', archiveFail: '未能生成存档，请检查网络连接后再试。', needOnline: '请在联网状态下再试。',
     wipe: '删除所有明细和预算'
   }
 };
@@ -650,8 +654,10 @@ const csvQ = (s, text) => {
   if (text && /^[=+\-@]/.test(s)) s = "'" + s;
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 };
-function toCsv(list) {
+function toCsv(list, buds) {
   const rows = [L.csvHead.join(',')].concat(list.map(e => [e.d, t({ e: 'exp', i: 'inc', s: 'sav' }[e.t]), csvQ(label(e.c), 1), csvQ(e.m, 1), csvQ(e.p ? label(e.p) : '', 1), e.a].join(',')));
+  // 전체 백업에만: 월 예산을 '예산' 줄로(날짜는 그 달 1일)
+  for (const ym of Object.keys(buds || {}).filter(k => /^\d{4}-\d{2}$/.test(k)).sort()) rows.push([ym + '-01', t('bud'), '', '', '', Math.max(0, Math.round(Number(buds[ym]) || 0))].join(','));
   return '\uFEFF' + rows.join('\r\n');
 }
 function exportCsv() {
@@ -666,7 +672,7 @@ async function exportAll() {
   const list = docs.map(d => fromDoc(d.id, d.data)).filter(Boolean).sort((a, b) => a.d.localeCompare(b.d) || a.createdAt - b.createdAt);
   const hasBudget = budgets && Object.keys(budgets).length;
   if (!list.length && !hasBudget) return 'empty';
-  download(toCsv(list), `jizhangben_backup_${todayYmd()}.csv`, 'text/csv;charset=utf-8');
+  download(toCsv(list, budgets), `jizhangben_backup_${todayYmd()}.csv`, 'text/csv;charset=utf-8');
   LS.set('budget.lastBackup', Date.now());
   return true;
 }
@@ -699,7 +705,7 @@ const HEAD = {
   m: ['备注', '메모', '내용', 'memo', 'note'], p: ['支付方式', '결제수단', '결제 수단', 'payment'], a: ['金额', '금액', 'amount']
 };
 function rowsToEntries(rows) {
-  if (!rows.length) return { entries: [], bad: 0 };
+  if (!rows.length) return { entries: [], bad: 0, buds: {} };
   const first = rows[0].map(x => x.trim().toLowerCase());
   const col = {};
   for (const k in HEAD) { const i = first.findIndex(h => HEAD[k].includes(h)); if (i >= 0) col[k] = i; }
@@ -712,25 +718,38 @@ function rowsToEntries(rows) {
     if (/^'[=+\-@]/.test(v)) v = v.slice(1);
     return v;
   };
-  const entries = []; let bad = 0;
+  const entries = [], buds = {}; let bad = 0;
   for (const r of body) {
     const dm = cell(r, 'd').match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
     const amt = Math.round(Number(cell(r, 'a').replace(/[^\d.]/g, '')));
     const tv = cell(r, 't').toLowerCase();
+    if (['预算', '예산', 'budget'].includes(tv)) {     // 전체 백업의 월 예산 줄
+      if (dm && +dm[2] >= 1 && +dm[2] <= 12 && amt >= 0) buds[`${dm[1]}-${pad(+dm[2])}`] = amt; else bad++;
+      continue;
+    }
     const ty = ['收入', '수입', 'i', 'income'].includes(tv) ? 'i' : ['储蓄', '저축', 's', 'saving', 'savings'].includes(tv) ? 's' : ['支出', '지출', 'e', 'expense', ''].includes(tv) ? 'e' : null;
     if (!dm || !ty || !(amt > 0)) { bad++; continue; }
     const ym = `${dm[1]}-${pad(+dm[2])}`, day = +dm[3];
     if (+dm[2] < 1 || +dm[2] > 12 || day < 1 || day > dim(ym)) { bad++; continue; }
     entries.push({ d: `${ym}-${pad(day)}`, t: ty, a: amt, c: catCode(cell(r, 'c'), ty), m: cell(r, 'm').slice(0, 200), p: ty === 'e' ? payCode(cell(r, 'p')) : '' });
   }
-  return { entries, bad };
+  return { entries, bad, buds };
 }
 async function importCsv(file) {
   if (file.size > 5 * 1024 * 1024) return toast(t('csvBig'), { kind: 'err', ms: 7000 });
   let text;
   try { text = decodeCsv(await file.arrayBuffer()); } catch (e) { return toast(t('csvUnread'), { kind: 'err' }); }
-  const { entries, bad } = rowsToEntries(parseCsv(text));
-  if (!entries.length) return toast(bad ? t('csvNone') + t('csvBad', { n: bad }) : t('csvEmpty'), { kind: 'err', ms: 7000 });
+  const { entries, bad, buds } = rowsToEntries(parseCsv(text));
+  // 월 예산: 이미 정해 둔 달은 덮어쓰지 않음
+  const newBuds = {};
+  if (budgets !== null) for (const [ym, v] of Object.entries(buds)) if (!(ym in budgets)) newBuds[ym] = v;
+  const nb = Object.keys(newBuds).length;
+  if (nb) { budgets = { ...budgets, ...newBuds }; Core.saveSettings('budget', { budgets }).catch(() => {}); render(); }
+  if (!entries.length) {
+    if (nb) return toast(L.budOnly(nb), { ms: 6000 });
+    if (Object.keys(buds).length) return toast(t('allDup'));
+    return toast(bad ? t('csvNone') + t('csvBad', { n: bad }) : t('csvEmpty'), { kind: 'err', ms: 7000 });
+  }
   const ds = entries.map(e => e.d).sort();
   const tt = toast(t('importing'), { ms: 0 });
   let existing;
@@ -747,11 +766,28 @@ async function importCsv(file) {
     writes.push([rec.id, toDoc(rec)]); months.add(e.d.slice(0, 7));
   }
   tt.dismiss();
-  if (!writes.length) return toast(t('allDup'));
+  if (!writes.length) return toast(nb ? L.budOnly(nb) : t('allDup'), { ms: 6000 });
   Core.putMany(COL, writes).catch(() => {});
-  toast(L.imported(writes.length, months.size, dup, bad), { ms: 7000 });
+  toast(L.imported(writes.length, months.size, dup, bad) + (nb ? L.budRestored(nb) : ''), { ms: 7000 });
   const ms = [...months].sort();
   if (!months.has(state.ym)) go(ms[ms.length - 1]);
+}
+
+/* ===================== 보관본 HTML ===================== */
+async function makeArchive() {
+  const tt = toast(t('archiving'), { ms: 0 });
+  try {
+    const docs = await Core.readAll(COL);
+    const list = docs.map(d => fromDoc(d.id, d.data)).filter(Boolean).sort((a, b) => a.d.localeCompare(b.d) || a.createdAt - b.createdAt);
+    tt.dismiss();
+    if (!list.length) return toast(t('archiveNone'));
+    const names = {}; for (const e of list) { names[e.c] = label(e.c); if (e.p) names[e.p] = label(e.p); }
+    const app = Core.APPS.find(a => a.key === 'budget');
+    const { downloadArchive } = await import('../shared/archive.js');
+    downloadArchive({ app: 'budget', lang: cfg.uiLang, appName: app.name[cfg.uiLang], color: app.color,
+      data: { names, budgets: budgets || {}, entries: list.map(e => ({ d: e.d, t: e.t, c: e.c, m: e.m, p: e.p, a: e.a })) } });
+    toast(t('archived'));
+  } catch (err) { console.error(err); tt.dismiss(); toast(t('archiveFail'), { kind: 'err', ms: 8000 }); }
 }
 
 /* ===================== 전체 삭제(공통 모듈이 백업 → 직접 입력 확인 → 이 함수 순서로 부름) ===================== */
@@ -769,7 +805,9 @@ function renderSettings() {
     <div class="set-sec"><h3>${esc(t('uiLang'))}</h3><div class="seg" role="group" aria-label="${esc(t('uiLang'))}">
       <button data-ui="ko" lang="ko" aria-pressed="${cfg.uiLang === 'ko'}">한국어</button><button data-ui="zh" lang="zh-CN" aria-pressed="${cfg.uiLang === 'zh'}">中文</button></div></div>
     <div class="set-sec"><h3>${esc(t('backup'))}</h3><p>${esc(t('backupDesc'))}</p>
-      <div class="set-row"><button class="btn" data-s="backup">${esc(t('backupBtn'))}</button></div></div>`;
+      <div class="set-row"><button class="btn" data-s="backup">${esc(t('backupBtn'))}</button><button class="btn" data-s="restore">${esc(t('restoreBtn'))}</button></div></div>
+    <div class="set-sec"><h3>${esc(t('archive'))}</h3><p>${esc(t('archiveDesc'))}</p>
+      <div class="set-row"><button class="btn" data-s="archive">${esc(t('archiveBtn'))}</button></div></div>`;
   wipeUI?.render();
 }
 function openSettings() { renderSettings(); $('#settingsDlg').showModal(); }
@@ -777,6 +815,8 @@ $('#appSettings').addEventListener('click', async e => {
   const ui = e.target.closest('[data-ui]');
   if (ui) { setCfg({ uiLang: ui.dataset.ui }); return; }
   const b = e.target.closest('[data-s]'); if (!b) return;
+  if (b.dataset.s === 'restore') { $('#settingsDlg').close(); $('#csvFile').click(); return; }
+  if (b.dataset.s === 'archive') { $('#settingsDlg').close(); makeArchive(); return; }
   if (b.dataset.s === 'backup') {
     $('#settingsDlg').close();
     try { const r = await exportAll(); toast(r === 'empty' ? t('nothingExport') : t('exported')); }
